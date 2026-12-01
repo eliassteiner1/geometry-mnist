@@ -173,7 +173,6 @@ def build_3d_overlay() -> go.layout.Template:
     return go.layout.Template(
         layout=dict(
             margin=dict(l=20, r=20, t=20, b=20),
-            height=600,
             # 3D-only extras could go here too (camera, aspectmode, ...)
         )
     )

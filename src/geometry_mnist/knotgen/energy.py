@@ -14,6 +14,8 @@ class EnergyWeights:
     conf: float
     bend: float
     frep: float
+    crep: float
+    crep_r0: float
 
 
 def _e_confinement(pts: torch.Tensor) -> torch.Tensor:
@@ -39,6 +41,16 @@ def _e_repulse_far(pts_dst: torch.Tensor, far_pairs_mask: torch.Tensor) -> torch
     e = (far_pairs_mask * (1 / pts_dst.clip(min=1e-12, max=None))).sum()
     return e
 
+def _e_repulse_close(pts_dst: torch.Tensor, far_pairs_mask: torch.Tensor, r0: float) -> torch.Tensor:
+    """ zero for d >= r0, smooth at r0, grows like (r0/d)^2 below it. r0 = tube diameter """
+    
+    dist_normed = pts_dst.clip(min = 1e-12) / r0**2 # (d/r0)^2, dimensionless
+    potential = (1/dist_normed - 1).clamp(min=0)**2 # (r0²/d² − 1)², zero beyond r0
+    e = (far_pairs_mask * potential).sum()
+
+    return e
+    
+
 def e_total(
     pts: torch.Tensor, pts_dst: torch.Tensor, 
     chain_props: ChainProps,
@@ -50,6 +62,7 @@ def e_total(
         + e_weights.conf * NCONST_CONF * _e_confinement(pts) / 2 * chain_props.linklen
         + e_weights.bend * NCONST_BEND * _e_bending(pts) / chain_props.linklen
         + e_weights.frep * NCONST_FREP * _e_repulse_far(pts_dst, chain_props.far_pairs_mask) * chain_props.linklen**2
+        + e_weights.crep * _e_repulse_close(pts_dst, chain_props.far_pairs_mask, e_weights.crep_r0) * chain_props.linklen**2
     )
     return e
 

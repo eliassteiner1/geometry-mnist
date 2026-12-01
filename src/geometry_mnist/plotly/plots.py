@@ -79,7 +79,7 @@ def plot_pts(pts: np.ndarray, kos: bool = True, kos_len: float = 1.0) -> go.Figu
         layout=dict(
             template="mine_dark+mine_3d",
             scene=dict(aspectmode="data"),
-            height=700,
+            height=600,
         ),
     )
     return fig
@@ -157,6 +157,7 @@ def plot_scrub(snapshots: list[np.ndarray], max_frames: int = 128) -> go.Figure:
         layout=dict(
             template="mine_dark+mine_3d",
             scene_aspectmode="data",
+            height=600,
             
             # ==================================================================
             # SLIDER: a list of steps. Each step calls a Plotly.js method with args.

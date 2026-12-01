@@ -14,8 +14,9 @@ class SimParams:
     max_strand_gap_closure: float = 0.25
     max_link_strain: float = 0.10
     sigma_security: float = 4.00 # for what counts as the empirical "max" of noise distribution
-    reproject_max_iters: int = 100
-    reproject_rtol: float = 0.01
+    
+    reproject_max_iters = 100
+    reproject_rtol = 0.01
 
 @dataclass    
 class DtAdmissible: 
@@ -48,7 +49,7 @@ class StepResult:
   
 def _reproject_links(pts: torch.Tensor, chain_props: ChainProps, sim_params: SimParams) -> torch.Tensor:
     
-    """ PBD: pull each link back to length l0, even/odd edges alternating. n_points must be even! """
+    """ DEPRECATED. PBD: pull each link back to length l0, even/odd edges alternating. n_points must be even! """
     
     n_pts = len(pts)
     p_idx = torch.arange(n_pts)
@@ -77,6 +78,32 @@ def _reproject_links(pts: torch.Tensor, chain_props: ChainProps, sim_params: Sim
     
     # if returned after max_iters, not all linklengths have the desired rtol!
     return pts 
+
+def _arc_length_resample(pts: torch.Tensor) -> torch.Tensor:
+    """ PBD: resamples the points by uniform arc length, ropelength is approximately preserved """
+    
+    # TODO: why does this totally change the behaviour of the crumpling? now strands slide and meander
+    n_pts = len(pts)
+
+    # stuff from the input chain
+    vecs_in = torch.roll(pts, shifts=-1, dims=0) - pts
+    linklens_in = torch.linalg.norm(vecs_in, dim=1)
+    total_ropelength = linklens_in.sum()
+    arclens_in = torch.roll(torch.cumsum(linklens_in, dim=0), shifts=1) # point 0 should be at arc_length 0
+    arclens_in[0] = 0
+    
+    # arc-length of each new regularly distributed point
+    arclens_new = torch.arange(n_pts, device=pts.device, dtype=pts.dtype) * (total_ropelength / n_pts)
+    
+    # find which "old segment" (vector) each new point is on 
+    # right=True skips zero-length segments
+    pivot_idx = torch.clamp(torch.searchsorted(arclens_in, arclens_new, right=True) - 1, min=0)
+
+    # now interpolate new points on their segment
+    frac_along_vec = (arclens_new - arclens_in[pivot_idx]) / linklens_in[pivot_idx]
+    new_pts = pts[pivot_idx, :] + frac_along_vec[:, None] * vecs_in[pivot_idx]
+    
+    return new_pts
     
 def _max_admissible_dt(
     g: torch.Tensor, pts_dst: torch.Tensor,
@@ -132,16 +159,21 @@ def _verify_effective_step(
 ):
     """ once an update step (push + kick) has been applied and the links have been projected back to a valid configuration, it's possible that limits have been violated (push + kick stacking up unfavourably or PBD reproject has to do too much work). check this violation after applying update """
 
-    # find the applicable limits (same as for the admissibe dt)
+    # find the applicable limits (same as for the admissibe dt). This now uses hard limits instead of the cautious ones that the max_dt finder uses
     min_strand_separation = torch.sqrt(pts_dst[chain_props.far_pairs_mask].min())
-    displacement_limit_strandsep = sim_params.max_strand_gap_closure * min_strand_separation
-    displacement_limit_links = sim_params.max_link_strain * chain_props.linklen
+    displacement_limit_strandsep = 0.48 * min_strand_separation
+    displacement_limit_links = 0.30 * chain_props.linklen
     
     # this is now [Push + Kick + reprojection] -> find maxium values of this "overall change"
     eff_step = pts_next - pts 
     max_step = eff_step.norm(dim=1).max()
     max_stepdiff = (eff_step - eff_step.roll(shifts=1, dims=0)).norm(dim=1).max()
-      
+
+    # print(
+    #     f"max_step     {max_step / displacement_limit_strandsep}\n"
+    #     f"max stepdiff {max_stepdiff / displacement_limit_links}"
+    # )
+    
     if max_step > displacement_limit_strandsep:
         return False
     if max_stepdiff > displacement_limit_links:
@@ -182,10 +214,12 @@ def simstep(
         # ===== apply constraints
         pts_next = pts_next - pts_next.mean(dim=0) # center
         pts_next = pts_next / calc_total_ropelength(pts_next)
-        pts_next = _reproject_links(pts_next, chain_props, sim_params)
+        pts_next = _arc_length_resample(pts_next)
 
         # ===== verify and possibly retry with dt_eff/2...
-        step_valid = _verify_effective_step(pts, pts_dst, pts_next, chain_props, sim_params)
+        # TODO: rework this. arc resampling breaks this as points change a lot along the arc
+        # step_valid = _verify_effective_step(pts, pts_dst, pts_next, chain_props, sim_params)
+        step_valid = True
 
         if step_valid:
             n_retries = r
