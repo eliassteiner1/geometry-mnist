@@ -44,8 +44,34 @@ dev = [
     "matplotlib>=3.11.2",
     "nbformat>=5.11.1",
     "pytest>=9.2.0",
+    "ruff>=0.17.6",
     "truststore>=0.10.5",
 ]
+
+[tool.ruff]
+line-length = 120          
+target-version = "py314"
+
+[tool.ruff.lint]
+select = [
+    "F",    # pyflakes: unused imports/vars, undefined names (real bugs)
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings (trailing whitespace etc.)
+    "I",    # isort: import sorting
+    "B",    # bugbear: common gotchas (mutable defaults, loop closures…)
+    "UP",   # pyupgrade: use modern syntax for your Python version
+    "NPY",  # numpy-specific rules (deprecated APIs, legacy np.random)
+    "SIM",  # simplifications
+]
+ignore = [
+    "E741",  # ambiguous variable names like `l` — common in math code
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["geometry_mnist"]
+
+[tool.ruff.format]
+quote-style = "double"
 
 
 # ==============================================================================
