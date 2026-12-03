@@ -29,7 +29,6 @@ class ChainProps:
 
 # one time at the beginning, only NUMBER of points relevant ==========================
 
-
 # this is not juuust for repulsion, but is more of a definition-mask for what is meant as being close neighbours on the chain and what isn't
 def construct_far_pairs_mask(n_pts: int, excl_percentage: float = 0.02) -> torch.Tensor:
     """ mask to exclude the points that are close on the arc (thick diagonal matrix); works for uniform link length. determine what's close as a percentage of the total ropelength (excl_percentage) """
@@ -68,7 +67,6 @@ def construct_sobolev_kernel(n_pts: int, reach_percentage: float = 0.02) -> torc
     A_INV = torch.linalg.inv(A)
 
     return (A_INV).to(torch.float64)
-
 
 
 # update whenever the points themselves have changed ================================

@@ -395,7 +395,6 @@ dependencies = [
     { name = "opencv-python" },
     { name = "plotly" },
     { name = "pymeshlab" },
-    { name = "pytest" },
     { name = "scikit-image" },
     { name = "scipy" },
     { name = "tqdm" },
@@ -420,6 +419,7 @@ dev = [
     { name = "ipywidgets" },
     { name = "matplotlib" },
     { name = "nbformat" },
+    { name = "pytest" },
     { name = "truststore" },
 ]
 
@@ -431,7 +431,6 @@ requires-dist = [
     { name = "opencv-python", specifier = ">=5.1.0.95" },
     { name = "plotly", specifier = ">=7.1.0" },
     { name = "pymeshlab", specifier = ">=2025.7.post1" },
-    { name = "pytest", specifier = ">=9.2.0" },
     { name = "scikit-image", specifier = ">=0.26.0" },
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "torch", marker = "extra == 'cpu'", specifier = ">=2.15.0", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "geometry-mnist", extra = "cpu" } },
@@ -449,6 +448,7 @@ dev = [
     { name = "ipywidgets", specifier = ">=8.1.9" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "nbformat", specifier = ">=5.11.1" },
+    { name = "pytest", specifier = ">=9.2.0" },
     { name = "truststore", specifier = ">=0.10.5" },
 ]
 

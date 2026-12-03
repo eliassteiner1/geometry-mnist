@@ -24,7 +24,6 @@ def load_data(dataset_name: str) -> tuple[np.ndarray, np.ndarray]:
     print("> successfully loaded data!")
     return data, targets
 
-
 def write_data(dataset_name: str, data: np.ndarray, targets: np.ndarray) -> None:
     
     print(f"> writing dataset {dataset_name}")

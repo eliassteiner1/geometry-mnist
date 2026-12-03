@@ -149,6 +149,9 @@ def _link_braid_blocks(bpts: np.ndarray, n_braids: int, n_ops: int, n_pts_per_op
 
 def generate_braid_closure(word: list, n_pts_per_ops: int = 30) -> np.ndarray:
     
+    if len(word) == 0 or any(el == 0 for el in word):
+        raise ValueError(f"invalid word: must be non-empty and contain no zeros! (got {word})")
+    
     # determined params
     n_braids = np.max(np.abs(word)) + 1
     n_ops = len(word) 
@@ -159,7 +162,7 @@ def generate_braid_closure(word: list, n_pts_per_ops: int = 30) -> np.ndarray:
 
     return pts
 
-def resample_normalize_chain(pts: np.ndarray, n_resample: int, smoothing: float = 0.0) -> np.ndarray:
+def resample_normalize_braid_closure(pts: np.ndarray, n_resample: int, smoothing: float = 0.0) -> np.ndarray:
     """ resamples closed chain at regular arc-intervals to desired number of points and normalizes total ropelength. this is really important to give the simulation a stable starting point. """
     
     # fitting a spline through all rough points and resampling at uniform arc-intervals

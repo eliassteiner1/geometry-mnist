@@ -7,7 +7,7 @@ def _find_project_root(marker: str = "pyproject.toml") -> Path:
     """
     
     here = Path(__file__).resolve()
-    for parent in here.parents:
+    for parent in here.parents: # traverses all parents in hierarchical order
         if (parent / marker).exists():
             return parent
     raise RuntimeError(

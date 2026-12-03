@@ -5,8 +5,9 @@ from geometry_mnist.plotly.templates import register
 register()
 
 
-def plot_bpts(bpts: np.ndarray, kos: bool = True, kos_len: float = 1.0) -> go.Figure:
+def plot_bpts(bpts: np.ndarray, kos: bool = True, kos_len: float = 1.0, height: int = 800) -> go.Figure:
     """ plots a list of point-lists (multiple braids for example or blocks)"""
+    
     # add the main data
     data = [
         go.Scatter3d(
@@ -37,13 +38,12 @@ def plot_bpts(bpts: np.ndarray, kos: bool = True, kos_len: float = 1.0) -> go.Fi
         layout=dict(
             template="mine_dark+mine_3d",
             scene=dict(aspectmode="data"),
-            height=700
+            height=height,
         ),
     )
     return fig
 
-
-def plot_pts(pts: np.ndarray, kos: bool = True, kos_len: float = 1.0) -> go.Figure:
+def plot_pts(pts: np.ndarray, kos: bool = True, kos_len: float = 1.0, height: int = 800) -> go.Figure:
     """ convenience for a 3d plot of a chain of points """
     
     # add the main data
@@ -79,17 +79,52 @@ def plot_pts(pts: np.ndarray, kos: bool = True, kos_len: float = 1.0) -> go.Figu
         layout=dict(
             template="mine_dark+mine_3d",
             scene=dict(aspectmode="data"),
-            height=600,
+            height=height,
         ),
     )
     return fig
 
-
-
-def plot_scrub(snapshots: list[np.ndarray], max_frames: int = 128) -> go.Figure:
+def plot_pts_side_by_side(pts_list: list[np.ndarray], colwidth: int = 5, height: int = 800) -> go.Figure:
     
-    n_snapshots = len(snapshots)
-    n_points = len(snapshots[0])
+    max_extend = 0
+    for pts in pts_list:
+        extend = np.linalg.norm(pts, axis=1).max()
+
+        if extend > max_extend:
+            max_extend = extend
+
+    # add the main data
+    data = [
+        go.Scatter3d(
+            x=pts[:, 0] + (i%colwidth)*2.5*max_extend,
+            y=pts[:, 1] + (i//colwidth)*2.5*max_extend,
+            z=pts[:, 2],
+            marker=dict(
+                color=np.arange(len(pts)), 
+                colorscale="rainbow", 
+                size=4,
+            ),
+            showlegend=False,
+        )
+        for i, pts in enumerate(pts_list)
+    ]
+    
+    
+    # create figure
+    fig = go.Figure(
+        data=data,
+        layout=dict(
+            template="mine_dark+mine_3d",
+            scene=dict(aspectmode="data"),
+            height=height,
+        ),
+    )
+    return fig
+
+def plot_pts_scrub(pts_list: list[np.ndarray], max_frames: int = 128, height: int = 800) -> go.Figure:
+    
+    n_snapshots = len(pts_list)
+    n_points = len(pts_list[0])
     
     # skip snapshots at regular intervals if too many steps given
     framestep = 1
@@ -122,9 +157,9 @@ def plot_scrub(snapshots: list[np.ndarray], max_frames: int = 128) -> go.Figure:
         data=[
             # trace 0: the chain (patched by every frame)
             go.Scatter3d(
-                x=snapshots[0][:, 0], 
-                y=snapshots[0][:, 1], 
-                z=snapshots[0][:, 2], 
+                x=pts_list[0][:, 0], 
+                y=pts_list[0][:, 1], 
+                z=pts_list[0][:, 2], 
                 mode="markers",
                 marker=dict(size=5, color=np.arange(n_points), colorscale="rainbow"),
                 name="current",
@@ -140,9 +175,9 @@ def plot_scrub(snapshots: list[np.ndarray], max_frames: int = 128) -> go.Figure:
                 name=str(i),     # ID that slider steps refer to in args[0]
                 data=[           # patches, paired by position with `traces`
                     go.Scatter3d(
-                        x=snapshots[i][:, 0], 
-                        y=snapshots[i][:, 1], 
-                        z=snapshots[i][:, 2],
+                        x=pts_list[i][:, 0], 
+                        y=pts_list[i][:, 1], 
+                        z=pts_list[i][:, 2],
                         # styling is kept and not patched!
                     ),
                 ],
@@ -157,7 +192,7 @@ def plot_scrub(snapshots: list[np.ndarray], max_frames: int = 128) -> go.Figure:
         layout=dict(
             template="mine_dark+mine_3d",
             scene_aspectmode="data",
-            height=600,
+            height=height,
             
             # ==================================================================
             # SLIDER: a list of steps. Each step calls a Plotly.js method with args.

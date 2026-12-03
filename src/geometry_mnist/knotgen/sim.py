@@ -7,19 +7,16 @@ from geometry_mnist.knotgen.energy import EnergyWeights, e_total_with_grad
 
 @dataclass(frozen=True)
 class SimParams:
-    
     dt_limit: float
     temperature: float = 0.00
-    max_retries: int = 5
     max_strand_gap_closure: float = 0.25
-    max_link_strain: float = 0.10
+    max_link_strain: float = 0.15
     sigma_security: float = 4.00 # for what counts as the empirical "max" of noise distribution
-    
-    reproject_max_iters = 100
-    reproject_rtol = 0.01
 
 @dataclass    
 class DtAdmissible: 
+    limiter: float
+    
     pushabs: float
     pushdff: float
     kickabs: float
@@ -36,48 +33,15 @@ class DtAdmissible:
 
 @dataclass
 class StepResult:
-    
     pts_next: torch.Tensor
     pts_eff_step: torch.Tensor
     g: torch.Tensor
     e: float
-    dt_eff: float
-    dt_eff_reason: str
-    n_retries: int
+    dt_info: DtAdmissible
     
     
   
-def _reproject_links(pts: torch.Tensor, chain_props: ChainProps, sim_params: SimParams) -> torch.Tensor:
-    
-    """ DEPRECATED. PBD: pull each link back to length l0, even/odd edges alternating. n_points must be even! """
-    
-    n_pts = len(pts)
-    p_idx = torch.arange(n_pts)
-    
-    for _ in range(sim_params.reproject_max_iters):
-        
-        for start in (0, 1):
-            # get even or odd point indices, depending on start 0 or 1
-            i     = p_idx[start::2]
-            inext = (i + 1) % n_pts # modulo to wrap around to first point when shifting for start=1
 
-            # apply half of the linklength error correction to each point to bring them closer or further
-            linkvecs   = pts[inext] - pts[i]
-            lengths    = linkvecs.norm(dim=1, keepdim=True)
-            corrvecs   = 0.5 * (lengths - chain_props.linklen) * (linkvecs / lengths) # delt_length * unitvec = corrvec
-            pts[i]     = pts[i] + corrvecs
-            pts[inext] = pts[inext] - corrvecs
-            
-        # keep track of what the maximum relative linklenght error was for the full chain
-        lengths = (pts - pts.roll(shifts=1, dims=0)).norm(dim=1)
-        max_rel_err = ((lengths - chain_props.linklen).abs().max() / chain_props.linklen).item()
-
-        # early stopping if all relative errors on the link lengths are below rtol
-        if max_rel_err < sim_params.reproject_rtol:
-            return pts
-    
-    # if returned after max_iters, not all linklengths have the desired rtol!
-    return pts 
 
 def _arc_length_resample(pts: torch.Tensor) -> torch.Tensor:
     """ PBD: resamples the points by uniform arc length, ropelength is approximately preserved """
@@ -144,6 +108,7 @@ def _max_admissible_dt(
         dt_max_empiric_kickdiff = float("inf")
         
     dt_admissible = DtAdmissible(
+        limiter=sim_params.dt_limit,
         pushabs=float(dt_max_push),
         pushdff=float(dt_max_pushdiff),
         kickabs=float(dt_max_empiric_kick),
@@ -152,35 +117,6 @@ def _max_admissible_dt(
     
     return dt_admissible
 
-def _verify_effective_step(
-    pts: torch.Tensor, pts_dst: torch.Tensor, pts_next,
-    chain_props: ChainProps,
-    sim_params: SimParams,
-):
-    """ once an update step (push + kick) has been applied and the links have been projected back to a valid configuration, it's possible that limits have been violated (push + kick stacking up unfavourably or PBD reproject has to do too much work). check this violation after applying update """
-
-    # find the applicable limits (same as for the admissibe dt). This now uses hard limits instead of the cautious ones that the max_dt finder uses
-    min_strand_separation = torch.sqrt(pts_dst[chain_props.far_pairs_mask].min())
-    displacement_limit_strandsep = 0.48 * min_strand_separation
-    displacement_limit_links = 0.30 * chain_props.linklen
-    
-    # this is now [Push + Kick + reprojection] -> find maxium values of this "overall change"
-    eff_step = pts_next - pts 
-    max_step = eff_step.norm(dim=1).max()
-    max_stepdiff = (eff_step - eff_step.roll(shifts=1, dims=0)).norm(dim=1).max()
-
-    # print(
-    #     f"max_step     {max_step / displacement_limit_strandsep}\n"
-    #     f"max stepdiff {max_stepdiff / displacement_limit_links}"
-    # )
-    
-    if max_step > displacement_limit_strandsep:
-        return False
-    if max_stepdiff > displacement_limit_links:
-        return False
-    
-    return True
-   
 def simstep(
     pts: torch.Tensor, # the main state
     chain_props: ChainProps, # static stuff regarding the chain
@@ -196,40 +132,18 @@ def simstep(
     
     # ===== dt checks (find the effective largest dt that this step can run with)
     dt_admissible = _max_admissible_dt(g, pts_dst, chain_props, sim_params)
-    if dt_admissible.binding < sim_params.dt_limit:
-        dt_eff = dt_admissible.binding
-        dt_eff_reason = dt_admissible.binding_reason
-    else: 
-        dt_eff = sim_params.dt_limit
-        dt_eff_reason = "limiter"
-    
-    for r in range(sim_params.max_retries):
+    dt_eff = dt_admissible.binding
+      
+    # ===== actual update step - but with dt_eff
+    l0 = chain_props.linklen
+    T = sim_params.temperature
+    dx = (-g/l0)*dt_eff + (2*T*dt_eff/l0)**0.5 * (chain_props.sobolev_k1@torch.randn_like(pts))
+    pts_next = pts + dx
         
-        # ===== actual update step - but with dt_eff
-        l0 = chain_props.linklen
-        T = sim_params.temperature
-        dx = (-g/l0)*dt_eff + (2*T*dt_eff/l0)**0.5 * (chain_props.sobolev_k1@torch.randn_like(pts))
-        pts_next = pts + dx
-        
-        # ===== apply constraints
-        pts_next = pts_next - pts_next.mean(dim=0) # center
-        pts_next = pts_next / calc_total_ropelength(pts_next)
-        pts_next = _arc_length_resample(pts_next)
-
-        # ===== verify and possibly retry with dt_eff/2...
-        # TODO: rework this. arc resampling breaks this as points change a lot along the arc
-        # step_valid = _verify_effective_step(pts, pts_dst, pts_next, chain_props, sim_params)
-        step_valid = True
-
-        if step_valid:
-            n_retries = r
-            break
-        else:
-            dt_eff = dt_eff/2 # retry simulation step with a smaller dt
-    
-    # this only hits if the loop finished without early breaking (=succeeding)
-    else:
-        raise RuntimeError(f"simulation step failed after reaching max retries!")
+    # ===== apply constraints
+    pts_next = pts_next - pts_next.mean(dim=0) # center
+    pts_next = pts_next / calc_total_ropelength(pts_next)
+    pts_next = _arc_length_resample(pts_next)
 
     # ===== return outputs
     result = StepResult(
@@ -237,9 +151,7 @@ def simstep(
         pts_eff_step=pts_next - pts,
         g=g,
         e=e,
-        dt_eff=dt_eff,
-        dt_eff_reason=dt_eff_reason,
-        n_retries=n_retries
+        dt_info=dt_admissible,
     )
 
     return result
