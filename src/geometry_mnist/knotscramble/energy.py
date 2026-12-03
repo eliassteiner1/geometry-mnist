@@ -2,7 +2,8 @@ import math
 import torch
 from dataclasses import dataclass
 
-from geometry_mnist.knotgen.chain import ChainProps
+from geometry_mnist.knotscramble.chain import ChainProps
+from geometry_mnist.knotscramble.chain import _calc_cos_phi_batched, _calc_distances_squared_batched
 
 @dataclass(frozen=True)
 class EnergyWeights: 
@@ -15,24 +16,6 @@ class EnergyWeights:
     crep_margin: float # slightly extends potential and lowers termination threshold -> more robust
 
 
-def _calc_distances_squared_batched(pts_batch: torch.Tensor) -> torch.Tensor:
-    """ square matrix of squared distances between all point pairs [b, n, n], computed with the expansion |xi - xj|² = |xi|² + |xj|² - 2 xi·xj so no [b, n, n, d] difference tensor is ever built. fp32 cancellation makes tiny distances slightly inaccurate (and can make them slightly negative, hence the clamp), which is negligible at the knot's scale relative to d0². """
-    
-    sq = (pts_batch * pts_batch).sum(dim=2) # [b, n]
-    dstsq = sq[:, :, None] + sq[:, None, :] - 2*torch.einsum("bnd, bmd -> bnm", pts_batch, pts_batch) # [b, n, n]
-    dstsq = dstsq.clamp(min=0)
-    return dstsq
-    
-def _calc_cos_phi_batched (pts_batch: torch.Tensor) -> torch.Tensor:
-    """ precompute the cos of the angles between successive links """
-    
-    # both v: [b, n, d]
-    v_prev = pts_batch - pts_batch.roll(shifts=1, dims=1)  # x_i − x_{i−1}: edge from i−1 to i
-    v_next = pts_batch.roll(shifts=-1, dims=1) - pts_batch # x_{i+1} − x_i: edge from i to i+1
-    cos_phi = torch.einsum("bnd, bnd -> bn", v_prev, v_next) / (v_prev.norm(dim=2) * v_next.norm(dim=2)) # [b, n]
-    return cos_phi
-    
-    
 def _e_confinement_batched(pts_batch: torch.Tensor) -> torch.Tensor:
     """ the further away from the origin all points are the more energy. use square of distances to not have a linear energy and no kink at origin. basically a bowl shaped potential """
     
@@ -61,7 +44,7 @@ def _e_repulse_close_batched(
     e = (far_pairs_mask[None, :, :] * potential).sum(dim=(1, 2)) # [b, ]
     return e
     
-def e_total_batched(
+def _e_total_batched(
     pts_batch: torch.Tensor, pts_batch_dst: torch.Tensor, cos_phi: torch.Tensor, 
     chain_props: ChainProps,
     e_weights: EnergyWeights,
@@ -92,7 +75,7 @@ def e_total_grad_batched(
     pts_batch_dst_autograd = _calc_distances_squared_batched(pts_batch_autograd)
     pts_batch_cos_phi_autograd = _calc_cos_phi_batched(pts_batch_autograd)
     
-    e = e_total_batched(
+    e = _e_total_batched(
         pts_batch_autograd, pts_batch_dst_autograd, pts_batch_cos_phi_autograd,
         chain_props,
         e_weights,

@@ -2,7 +2,7 @@ import torch
 from dataclasses import dataclass
 
 from geometry_mnist.knotgen.chain import ChainProps
-from geometry_mnist.knotgen.chain import calc_distances_squared
+from geometry_mnist.knotgen.chain import _calc_distances_squared
 
 # some constants that were determined by running all energies on a ring of unit circumference and 1024 points. this should help to pre-balance all the contributions somewhat. # TODO: persistent notebook that shows how to derive!
 NCONST_CONF = (1/00.0127)
@@ -50,7 +50,6 @@ def _e_repulse_close(pts_dst: torch.Tensor, far_pairs_mask: torch.Tensor, r0: fl
 
     return e
     
-
 def e_total(
     pts: torch.Tensor, pts_dst: torch.Tensor, 
     chain_props: ChainProps,
@@ -58,12 +57,13 @@ def e_total(
 ) -> torch.Tensor:
     """ individual contributions have be normalized to a circle of unit circumference """
 
-    e = (0
-        + e_weights.conf * NCONST_CONF * _e_confinement(pts) / 2 * chain_props.linklen
-        + e_weights.bend * NCONST_BEND * _e_bending(pts) / chain_props.linklen
-        + e_weights.frep * NCONST_FREP * _e_repulse_far(pts_dst, chain_props.far_pairs_mask) * chain_props.linklen**2
-        + e_weights.crep * _e_repulse_close(pts_dst, chain_props.far_pairs_mask, e_weights.crep_r0) * chain_props.linklen**2
-    )
+    e = 0
+    e += e_weights.conf * NCONST_CONF * _e_confinement(pts) / 2 * chain_props.linklen
+    e += e_weights.bend * NCONST_BEND * _e_bending(pts) / chain_props.linklen
+    e += e_weights.frep * NCONST_FREP * _e_repulse_far(pts_dst, chain_props.far_pairs_mask) * chain_props.linklen**2
+    e += e_weights.crep * _e_repulse_close(
+        pts_dst, chain_props.far_pairs_mask, e_weights.crep_r0
+    ) * chain_props.linklen**2
     return e
 
 def e_total_with_grad(
@@ -74,7 +74,7 @@ def e_total_with_grad(
     
     # autograd operations and distance matrix can be reused later
     pts_autograd = pts.detach().requires_grad_(True) # only this local copy is ever tracked
-    pts_dst_autograd = calc_distances_squared(pts_autograd)
+    pts_dst_autograd = _calc_distances_squared(pts_autograd)
     
     e = e_total(
         pts=pts_autograd, pts_dst=pts_dst_autograd,

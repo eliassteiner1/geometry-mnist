@@ -1,9 +1,12 @@
 from dataclasses import dataclass, astuple
+import numpy as np
 import torch
 
-from geometry_mnist.knotgen.chain import ChainProps, calc_total_ropelength
+from geometry_mnist.knotgen.chain import ChainProps, _arc_length_resample
+from geometry_mnist.knotgen.chain import _calc_total_ropelength
+from geometry_mnist.knotgen.chain import _construct_far_pairs_mask
+from geometry_mnist.knotgen.chain import _construct_sobolev_kernel
 from geometry_mnist.knotgen.energy import EnergyWeights, e_total_with_grad
-
 
 @dataclass(frozen=True)
 class SimParams:
@@ -39,36 +42,46 @@ class StepResult:
     e: float
     dt_info: DtAdmissible
     
-    
-  
+@dataclass
+class RelaxConfig:
+    sim_params: SimParams
+    e_weights: EnergyWeights
+    chain_props: ChainProps
+    n_steps: int
+
+    @classmethod
+    def from_defaults(cls, n_pts: int, n_steps: int) -> RelaxConfig:
+        
+        e_weights = EnergyWeights(
+            conf=1,
+            bend=1,
+            frep=20,
+            crep=10,
+            crep_r0=1/80,
+        )
+        
+        sim_params = SimParams(
+            dt_limit=1e-3, # mostly auto limited anyways
+            temperature=0.00,
+        )
+        
+        K_1 = _construct_sobolev_kernel(n_pts=n_pts, reach_percentage=0.02) # not super critical here as no small kinks
+        K_2 = torch.linalg.matrix_power(K_1, 2)
+        chain_props = ChainProps(
+            resolution=n_pts,
+            far_pairs_mask=_construct_far_pairs_mask(n_pts=n_pts, excl_percentage=0.02), # not critical as no bends
+            sobolev_k1=K_1,
+            sobolev_k2=K_2,
+        )
+        
+        return cls(
+            sim_params = sim_params,
+            e_weights = e_weights,
+            chain_props = chain_props,
+            n_steps = n_steps   
+        )
 
 
-def _arc_length_resample(pts: torch.Tensor) -> torch.Tensor:
-    """ PBD: resamples the points by uniform arc length, ropelength is approximately preserved """
-    
-    # TODO: why does this totally change the behaviour of the crumpling? now strands slide and meander
-    n_pts = len(pts)
-
-    # stuff from the input chain
-    vecs_in = torch.roll(pts, shifts=-1, dims=0) - pts
-    linklens_in = torch.linalg.norm(vecs_in, dim=1)
-    total_ropelength = linklens_in.sum()
-    arclens_in = torch.roll(torch.cumsum(linklens_in, dim=0), shifts=1) # point 0 should be at arc_length 0
-    arclens_in[0] = 0
-    
-    # arc-length of each new regularly distributed point
-    arclens_new = torch.arange(n_pts, device=pts.device, dtype=pts.dtype) * (total_ropelength / n_pts)
-    
-    # find which "old segment" (vector) each new point is on 
-    # right=True skips zero-length segments
-    pivot_idx = torch.clamp(torch.searchsorted(arclens_in, arclens_new, right=True) - 1, min=0)
-
-    # now interpolate new points on their segment
-    frac_along_vec = (arclens_new - arclens_in[pivot_idx]) / linklens_in[pivot_idx]
-    new_pts = pts[pivot_idx, :] + frac_along_vec[:, None] * vecs_in[pivot_idx]
-    
-    return new_pts
-    
 def _max_admissible_dt(
     g: torch.Tensor, pts_dst: torch.Tensor,
     chain_props: ChainProps,
@@ -117,7 +130,7 @@ def _max_admissible_dt(
     
     return dt_admissible
 
-def simstep(
+def _simstep(
     pts: torch.Tensor, # the main state
     chain_props: ChainProps, # static stuff regarding the chain
     e_weights: EnergyWeights, # energy balancing weights
@@ -142,7 +155,7 @@ def simstep(
         
     # ===== apply constraints
     pts_next = pts_next - pts_next.mean(dim=0) # center
-    pts_next = pts_next / calc_total_ropelength(pts_next)
+    pts_next = pts_next / _calc_total_ropelength(pts_next)
     pts_next = _arc_length_resample(pts_next)
 
     # ===== return outputs
@@ -156,5 +169,28 @@ def simstep(
 
     return result
 
+def relax_knot(pts: np.ndarray, n_steps: int) -> np.ndarray:
+
+    # setup
+    pts = torch.as_tensor(pts, dtype=torch.float64)
+    cfg = RelaxConfig.from_defaults(n_pts=len(pts), n_steps=n_steps)
+    
+    # RUN 
+    for i in range(cfg.n_steps):
+
+        result = _simstep(pts, cfg.chain_props, cfg.e_weights, cfg.sim_params)
+        pts = result.pts_next
+
+        # logging 
+        limiter_ratio = result.dt_info.limiter / min(v for k, v in vars(result.dt_info).items() if k != "limiter")
+        print(
+            f"step: {i+1:05d}  |  "
+            f"e = {result.e:010.3e}  |  "
+            f"dt_eff = {result.dt_info.binding:010.3e},  "
+            f"dt_reason: {result.dt_info.binding_reason},  "
+            f"limiter_ratio: {limiter_ratio:.4f}"
+        )
+
+    return pts.numpy()
 
 

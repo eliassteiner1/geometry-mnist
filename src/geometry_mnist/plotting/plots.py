@@ -1,7 +1,7 @@
 import plotly.graph_objects as go
 import numpy as np
 
-from geometry_mnist.plotly.templates import register
+from geometry_mnist.plotting.templates import register
 register()
 
 
@@ -121,7 +121,13 @@ def plot_pts_side_by_side(pts_list: list[np.ndarray], colwidth: int = 5, height:
     )
     return fig
 
-def plot_pts_scrub(pts_list: list[np.ndarray], max_frames: int = 128, height: int = 800) -> go.Figure:
+def plot_pts_scrub(
+    pts_list: list[np.ndarray], add_info: None | list[str] = None, 
+    max_frames: int = 128, height: int = 800,
+) -> go.Figure:
+    
+    if (add_info is not None) and (len(pts_list) != len(add_info)):
+        raise ValueError(f"add info must match length of pts_list!")
     
     n_snapshots = len(pts_list)
     n_points = len(pts_list[0])
@@ -201,7 +207,9 @@ def plot_pts_scrub(pts_list: list[np.ndarray], max_frames: int = 128, height: in
                 active=0,                    # index of the initially selected step
                 steps=[
                     dict(
-                        label=f"{i:05d}",    # display text on the tick only (no linking role)
+                        # display text on the tick only (no linking role)
+                        label=f"step: {i:05d}" + (f" ({add_info[i]})" if add_info is not None else ""),  
+                        
                         value=str(i),        # value reported in events; defaults to label
                         method="animate",    # Plotly.js function to call:
                                              #   "animate"  -> go to frames (args below)
@@ -222,7 +230,7 @@ def plot_pts_scrub(pts_list: list[np.ndarray], max_frames: int = 128, height: in
                 # current value readout above the slider
                 currentvalue=dict(
                     visible=True,
-                    prefix="simstep nr: ",
+                    prefix="",
                     suffix="",
                     xanchor="left",          # "left" | "center" | "right"
                     offset=10,               # px between readout and slider

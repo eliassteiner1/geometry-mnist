@@ -27,10 +27,8 @@ class ChainProps:
         return float((self.sobolev_k1[0, :] - self.sobolev_k1[0, :].roll(shifts=1)).norm())
 
 
-# one time at the beginning, only NUMBER of points relevant ==========================
 
-# this is not juuust for repulsion, but is more of a definition-mask for what is meant as being close neighbours on the chain and what isn't
-def construct_far_pairs_mask(n_pts: int, excl_percentage: float = 0.02) -> torch.Tensor:
+def _construct_far_pairs_mask(n_pts: int, excl_percentage: float = 0.02) -> torch.Tensor:
     """ mask to exclude the points that are close on the arc (thick diagonal matrix); works for uniform link length. determine what's close as a percentage of the total ropelength (excl_percentage) """
 
     idx = torch.arange(n_pts)
@@ -39,7 +37,7 @@ def construct_far_pairs_mask(n_pts: int, excl_percentage: float = 0.02) -> torch
     mask = arc_distances > excl_percentage*n_pts
     return mask
 
-def construct_sobolev_kernel(n_pts: int, reach_percentage: float = 0.02) -> torch.Tensor:
+def _construct_sobolev_kernel(n_pts: int, reach_percentage: float = 0.02) -> torch.Tensor:
     """ generates the smoothing kernel matrix from sobolev gradients (this is H1 metric). the reach percentage is the "strength" of the smoothing; as a percentage of the entire chain length, it says at what point the kernel decays to less than 1/e (37%) strength (only valid ~0.2, then the wraparound effects of a closed chain start to become important). Note: the reach on the H2 squared version for gradients is ~2 times! """
     
     # define alpha in terms of the entire chain length (more or less cutoff @37% strength of kernel)
@@ -68,19 +66,42 @@ def construct_sobolev_kernel(n_pts: int, reach_percentage: float = 0.02) -> torc
 
     return (A_INV).to(torch.float64)
 
-
-# update whenever the points themselves have changed ================================
-
-def calc_distances_squared(pts: torch.Tensor) -> torch.Tensor:
+def _calc_distances_squared(pts: torch.Tensor) -> torch.Tensor:
     """ square matrix of the distances between all point pairs """
 
      # transpose one copy of the points, broadcasting automatically happens for the difference
     dst = ((eo.rearrange(pts, "n dim -> n 1 dim") - eo.rearrange(pts, "n dim -> 1 n dim"))**2).sum(dim=2)
     return dst
 
-def calc_total_ropelength(pts: torch.Tensor) -> torch.Tensor:
+def _calc_total_ropelength(pts: torch.Tensor) -> torch.Tensor:
     """ find the total ropelength of a chain (assumed to be circulant) """
     
     dists  = (pts - pts.roll(shifts=1, dims=0)).norm(dim=1)
     length = dists.sum()
     return length
+
+def _arc_length_resample(pts: torch.Tensor) -> torch.Tensor:
+    """ PBD: resamples the points by uniform arc length, ropelength is approximately preserved """
+
+    # TODO: why does this totally change the behaviour of the crumpling? now strands slide and meander
+    n_pts = len(pts)
+
+    # stuff from the input chain
+    vecs_in = torch.roll(pts, shifts=-1, dims=0) - pts
+    linklens_in = torch.linalg.norm(vecs_in, dim=1)
+    total_ropelength = linklens_in.sum()
+    arclens_in = torch.roll(torch.cumsum(linklens_in, dim=0), shifts=1) # point 0 should be at arc_length 0
+    arclens_in[0] = 0
+
+    # arc-length of each new regularly distributed point
+    arclens_new = torch.arange(n_pts, device=pts.device, dtype=pts.dtype) * (total_ropelength / n_pts)
+
+    # find which "old segment" (vector) each new point is on 
+    # right=True skips zero-length segments
+    pivot_idx = torch.clamp(torch.searchsorted(arclens_in, arclens_new, right=True) - 1, min=0)
+
+    # now interpolate new points on their segment
+    frac_along_vec = (arclens_new - arclens_in[pivot_idx]) / linklens_in[pivot_idx]
+    new_pts = pts[pivot_idx, :] + frac_along_vec[:, None] * vecs_in[pivot_idx]
+
+    return new_pts

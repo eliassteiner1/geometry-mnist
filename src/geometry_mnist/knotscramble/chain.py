@@ -31,7 +31,7 @@ class ChainProps:
         return float((self.sobolev_k1[0, :] - self.sobolev_k1[0, :].roll(shifts=1)).norm())
 
 
-def _arc_length_resample_batched(pts_batch: torch.Tensor, n_resample: int = 0) -> torch.Tensor:
+def arc_length_resample_batched(pts_batch: torch.Tensor, n_resample: int = 0) -> torch.Tensor:
     """ PBD: resamples the points by uniform arc length, ropelength is approximately preserved. n resample can either change the number of point or if set to 0 it uses the input number of points. """
 
     # in -> pts_batch: [batch, npoints, dim]
@@ -80,7 +80,7 @@ def _arc_length_resample_batched(pts_batch: torch.Tensor, n_resample: int = 0) -
     return new_pts
 
 
-def _calc_total_ropelength_batched(pts_batch: torch.Tensor) -> torch.Tensor:
+def calc_total_ropelength_batched(pts_batch: torch.Tensor) -> torch.Tensor:
     """ find the total ropelength of a chain (assumed to be circulant). returns length for each chain of the batch """
 
     dists = (pts_batch - pts_batch.roll(shifts=1, dims=1)).norm(dim=2) # [b, n]
@@ -89,7 +89,7 @@ def _calc_total_ropelength_batched(pts_batch: torch.Tensor) -> torch.Tensor:
     return length
 
 
-def _construct_far_pairs_mask(n_pts: int, excl_percentage: float = 0.02) -> torch.Tensor:
+def construct_far_pairs_mask(n_pts: int, excl_percentage: float = 0.02) -> torch.Tensor:
     """ mask to exclude the points that are close on the arc (thick diagonal matrix); works for uniform link length. determine what's close as a percentage of the total ropelength (excl_percentage) """
 
     idx = torch.arange(n_pts)
@@ -99,7 +99,7 @@ def _construct_far_pairs_mask(n_pts: int, excl_percentage: float = 0.02) -> torc
     return mask.to(torch.bool)
 
 
-def _construct_sobolev_kernel(
+def construct_sobolev_kernel(
     n_pts: int, reach_percentage: float = 0.02,
     dtype: torch.dtype = torch.float32
 ) -> torch.Tensor:
@@ -132,7 +132,7 @@ def _construct_sobolev_kernel(
     return A_INV.to(dtype)
 
 
-def _estimate_packed_diameter(d0: float, pack_ratio: float = 0.80, l_total: float = 1.0) -> float:
+def estimate_packed_diameter(d0: float, pack_ratio: float = 0.80, l_total: float = 1.0) -> float:
     """ diameter of a ball that holds a tube (diameter d0, given length) at volume fraction = pack_ratio """
 
     return 2 * ((3 * (d0/2)**2 * l_total / (4 * pack_ratio)) ** (1 / 3))
@@ -141,3 +141,22 @@ def _max_realistic_bending_angle(d0: float, l0: float) -> float:
     """ maxium realistic bending angle per segment of a "realistic" tube (cant self intersect) with diameter d0 """
     
     return 2 * math.asin(l0/d0)
+
+
+def _calc_distances_squared_batched(pts_batch: torch.Tensor) -> torch.Tensor:
+    """ square matrix of squared distances between all point pairs [b, n, n], computed with the expansion |xi - xj|² = |xi|² + |xj|² - 2 xi·xj so no [b, n, n, d] difference tensor is ever built. fp32 cancellation makes tiny distances slightly inaccurate (and can make them slightly negative, hence the clamp), which is negligible at the knot's scale relative to d0². """
+
+    sq = (pts_batch * pts_batch).sum(dim=2) # [b, n]
+    dstsq = sq[:, :, None] + sq[:, None, :] - 2*torch.einsum("bnd, bmd -> bnm", pts_batch, pts_batch) # [b, n, n]
+    dstsq = dstsq.clamp(min=0)
+    return dstsq
+
+
+def _calc_cos_phi_batched (pts_batch: torch.Tensor) -> torch.Tensor:
+    """ precompute the cos of the angles between successive links """
+
+    # both v: [b, n, d]
+    v_prev = pts_batch - pts_batch.roll(shifts=1, dims=1)  # x_i − x_{i−1}: edge from i−1 to i
+    v_next = pts_batch.roll(shifts=-1, dims=1) - pts_batch # x_{i+1} − x_i: edge from i to i+1
+    cos_phi = torch.einsum("bnd, bnd -> bn", v_prev, v_next) / (v_prev.norm(dim=2) * v_next.norm(dim=2)) # [b, n]
+    return cos_phi

@@ -177,3 +177,4 @@ def resample_normalize_braid_closure(pts: np.ndarray, n_resample: int, smoothing
     
     return pts_dense
 
+
