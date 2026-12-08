@@ -67,6 +67,9 @@ ignore = [
     "E741",  # ambiguous variable names like `l` — common in math code
 ]
 
+[tool.ruff.lint.per-file-ignores]
+"learning_experiments/checks/*.py" = ["E402"]  # imports after the sys.path line
+
 [tool.ruff.lint.isort]
 known-first-party = ["geometry_mnist"]
 

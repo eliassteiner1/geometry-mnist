@@ -119,7 +119,7 @@ def scramble_knot(
     samples = []
     stepcount = 0
 
-    pbar = tqdm(total=n_samples_to_generate, desc="samples", unit="smp", smoothing=1)
+    pbar = tqdm(total=n_samples_to_generate, desc="samples", unit="smp", smoothing=0)
     while True:
 
         # --- mix

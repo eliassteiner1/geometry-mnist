@@ -11,7 +11,7 @@ from geometry_mnist.plotting.plots import plot_pts_scrub
 
 
 def main(
-    knot_path: Path = ROOT/ "results" / "relaxed" / "relaxed_10_033.npy",
+    knot_path: Path = ROOT/ "data_generated" / "relaxed" / "relaxed_10_033.npy",
     n_resample: int = 1024,
     d0: float = 1/100,
     batch_size: int = 128,
