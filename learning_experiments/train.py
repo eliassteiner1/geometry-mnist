@@ -6,10 +6,15 @@
   python train.py --model PlainTransformer --features distance_rows --set embed_norm=True
   python train.py 03_03 --eval stage03_ver03_knn_region_pairformer_n128_k16_r32.pt     test accuracy of a checkpoint
   python train.py 03_03 --check                            invariance check (fp64, random weights)
+  python train.py 04_02 --init stage04_..._rungA.pt --schedule decay --epochs 4 --tag _cooldown
+                                                           cooldown branch of a constant run (exploration default:
+                                                           constant lr; branch a short decay once the curve flattens)
 
 --set key=value goes to the network's constructor if it has that argument, else to the feature set, else to the run
 settings (n_pts, noise, center, shuffle, ...). Values are Python literals (16, 1e-3, True, 'notri') or plain strings.
 Checkpoints and --init / --eval paths are relative to learning_experiments/results/ unless they exist as given.
+Checkpoints: <log name>.pt after every epoch (latest; weights + optimizer state, so --init continues the run exactly),
+plus <log name>_epNNN.pt every checkpoint_every epochs (--set checkpoint_every=5; 0 = none).
 """
 
 import ast
@@ -24,12 +29,14 @@ import tyro
 from knotml_commons.data import LOG_DIR, class_names, load_dataset, make_prepare, trajectory_split
 from knotml_commons.features import FEATURE_SETS, feature_dims
 from knotml_commons.training import (
+    SCHEDULES,
     Logger,
     accuracy_by_save_index,
     confusion_matrix,
     evaluate,
     format_confusion,
     invariance_check,
+    load_checkpoint,
     train_classifier,
 )
 from networks import NETWORKS
@@ -66,7 +73,8 @@ class Args:
     noise: float | None = None
     lr: float | None = None
     batch_size: int | None = None
-    schedule: Literal["wsd", "constant", "cosine"] | None = None
+    schedule: Literal[SCHEDULES] | None = None
+    """constant (default: exploration), wsd (logged presets), decay (cooldown branch, use with --init), cosine"""
     init: str | None = None
     """start from these weights (the optimizer starts fresh)"""
     tag: str = ""
@@ -175,7 +183,7 @@ def run_eval(network, features, cfg: dict, checkpoint: str) -> None:
     """test loss / accuracy, confusion matrix and leakage check of a saved checkpoint"""
     prepare = make_prepare(features, cfg["n_pts"], cfg["noise"], cfg["center"], cfg["shuffle"])
     x, y, _, test_idx = load_data()
-    network.load_state_dict(torch.load(checkpoint_path(checkpoint), map_location=DEVICE))
+    network.load_state_dict(load_checkpoint(checkpoint_path(checkpoint), DEVICE)[0])
     loss, acc, preds = evaluate(network, x, y, test_idx, prepare, cfg["eval_batch_size"])
     print(f"{checkpoint}: test loss {loss:.4f} | test acc {acc * 100:.2f}%")
     print(format_confusion(confusion_matrix(preds, y[test_idx]).cpu(), class_names()))
@@ -189,9 +197,16 @@ def run_training(network, features, dims: dict, cfg: dict) -> None:
     log = Logger(cfg["name"])
     log({key: v for key, v in cfg.items() if key != "name"})
     log("dims:", dims)
+    optimizer_state = None
     if cfg["init"]:
-        network.load_state_dict(torch.load(checkpoint_path(cfg["init"]), map_location=DEVICE))
-        log(f"initialized from {cfg['init']}")
+        model_state, optimizer_state = load_checkpoint(checkpoint_path(cfg["init"]), DEVICE)
+        network.load_state_dict(model_state)
+        log(f"initialized from {cfg['init']}" + (" (with optimizer state)" if optimizer_state else " (weights only)"))
+
+    def save_checkpoint(epoch: int, checkpoint: dict) -> None:
+        torch.save(checkpoint, log.path.with_suffix(".pt"))  # latest
+        if cfg["checkpoint_every"] and epoch % cfg["checkpoint_every"] == 0:
+            torch.save(checkpoint, log.path.with_name(f"{log.path.stem}_ep{epoch:03d}.pt"))
 
     on_epoch = None
     if hasattr(network, "diagnostics"):  # optional per-network diagnostics on 256 fixed test samples
@@ -204,14 +219,13 @@ def run_training(network, features, dims: dict, cfg: dict) -> None:
     result = train_classifier(
         network, x, y, train_idx, test_idx, prepare, log,
         n_epochs=cfg["epochs"], batch_size=cfg["batch_size"], lr=cfg["lr"], eval_batch_size=cfg["eval_batch_size"],
-        schedule=cfg["schedule"], on_epoch=on_epoch,
+        schedule=cfg["schedule"], on_epoch=on_epoch, optimizer_state=optimizer_state, save_checkpoint=save_checkpoint,
     )  # fmt: skip
     log(f"\nbest test acc {result['best']['test_acc'] * 100:.2f}% at epoch {result['best']['epoch']}")
     log("confusion (final epoch, test):")
     log(format_confusion(confusion_matrix(result["final_preds"], y[test_idx]).cpu(), class_names()))
     log("test acc vs. position in trajectory (leakage check):")
     log(accuracy_by_save_index(result["final_preds"], y, test_idx))
-    torch.save(network.state_dict(), log.path.with_suffix(".pt"))
 
 
 def main() -> None:

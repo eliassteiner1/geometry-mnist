@@ -19,7 +19,9 @@ Which set assumes what:
   raw_pairs_unordered       nothing: positions and pair geometry only
   dense_invariant           chain order + rotation invariants incl. the triple product (crossing sign) for every pair
   knn_regions(_raw)         as dense_invariant (raw_pairs) on kNN edges + regions of consecutive chain points
-  pointcloud                nothing: raw xyz / scale
+  canonical                 stage 04 standard set: kNN edges with log-RBF of d and of the geodesic distance delta
+                            (chain order), oriented-tangent cosines + triple product (switchable: rungs A / B / C)
+  pointcloud               nothing: raw xyz / scale
 
 Notation: s_i = x_{i+1} - x_i is the segment leaving point i, u_i = s_i / |s_i| its direction.
 """
@@ -34,6 +36,8 @@ SEG_SCALE = 0.008  # segment length at 128 points
 N_RBF = 8  # number of Gaussian bumps that encode a distance
 RBF_MAX = 0.08  # largest bump centre, raw units (tube diameter 0.01)
 N_OFFSET_FREQ = 4  # sin/cos frequencies of the cyclic chain offset
+LOG_RBF_RANGE = (0.005, 0.5)  # canonical set: half the tube diameter .. largest geodesic distance (half the chain)
+N_LOG_RBF = 16  # canonical set: bumps per distance, neighbouring centres differ by a factor ~1.36
 DIST_ROW_SCALES = (0.01, 0.025, 0.06)  # tube diameter, ~ radius of gyration, ~ knot size
 
 
@@ -82,6 +86,18 @@ def rbf_encoding(dist: torch.Tensor) -> torch.Tensor:
     centers = torch.linspace(0, RBF_MAX, N_RBF, device=dist.device, dtype=dist.dtype)
     width = RBF_MAX / (N_RBF - 1)  # = centre spacing
     return torch.exp(-(((dist - centers) / width) ** 2))
+
+
+def log_rbf_encoding(dist: torch.Tensor) -> torch.Tensor:
+    """[...] distance -> [..., N_LOG_RBF] Gaussian bumps in ln(dist), centres log-spaced over LOG_RBF_RANGE.
+
+    phi_k(d) = exp(-((ln d - ln c_k) / w)^2), w = centre spacing in ln units. Relative differences count: 0.01 vs
+    0.02 is touching vs not, 0.08 vs 0.09 hardly matters. Distances below 1e-4 are clamped (ln 0 = -inf).
+    """
+    lo, hi = math.log(LOG_RBF_RANGE[0]), math.log(LOG_RBF_RANGE[1])
+    log_centers = torch.linspace(lo, hi, N_LOG_RBF, device=dist.device, dtype=dist.dtype)
+    width = (hi - lo) / (N_LOG_RBF - 1)
+    return torch.exp(-(((dist.clamp_min(1e-4).log()[..., None] - log_centers) / width) ** 2))
 
 
 # ======================================================================================================================
@@ -393,6 +409,43 @@ def knn_regions_raw(x, k: int = 16, n_regions: int = 32, random_edges: bool = Fa
     }
 
 
+def chain_tangents(x: torch.Tensor) -> torch.Tensor:
+    """[b, n, 3] unit tangent t_i = (x_{i+1} - x_{i-1}) / |...|, the direction the chain runs through point i"""
+    return unit_vectors(x.roll(-1, 1) - x.roll(1, 1))
+
+
+def geodesic_distances(n: int, device, dtype=torch.float32) -> torch.Tensor:
+    """[n, n] delta_ij = min(|i - j|, n - |i - j|) / n: shortest way from i to j along the closed chain (length 1).
+    Same for every sample: it only carries information through the pairs it is attached to."""
+    idx = torch.arange(n, device=device)
+    gap = (idx[:, None] - idx[None]).abs()
+    return (torch.minimum(gap, n - gap) / n).to(dtype)
+
+
+def canonical(x, k: int = 16, tangents: bool = True, triple: bool = True):
+    """stage 04 standard inputs. All geometry on the k nearest neighbour edges i -> j, rotation invariant:
+
+      log-RBF(d_ij), log-RBF(delta_ij)                  always (delta = chain order, global)
+      t_i.t_j, t_i.r_ij, t_j.r_ij (r = unit vector i->j)  tangents=True (oriented tangents = chain order, local)
+      r_ij . (t_i x t_j)                                  triple=True (crossing sign; flips under a mirror)
+    rung A: everything, rung B: triple=False, rung C: tangents=False (d + delta only).
+    No token features (the network starts from one learned vector). positions and geodesic are for the pooling
+    only: networks use positions through distances, so the inputs stay invariant.
+    """
+    b, n, _ = x.shape
+    idx = knn(x, k)
+    geodesic = geodesic_distances(n, x.device, x.dtype).expand(b, -1, -1)
+    r = gather_nodes(x, idx) - x[:, :, None]  # [b, n, k, 3]
+    parts = [log_rbf_encoding(r.norm(dim=-1)), log_rbf_encoding(geodesic.gather(2, idx))]
+    if tangents:
+        t = chain_tangents(x)
+        t_i, t_j, r_unit = t[:, :, None].expand_as(r), gather_nodes(t, idx), unit_vectors(r)
+        parts.append(torch.stack([dot(t_i, t_j), dot(t_i, r_unit), dot(t_j, r_unit)], -1))
+        if triple:
+            parts.append(dot(r_unit, torch.cross(t_i, t_j, dim=-1))[..., None])
+    return {"edges": torch.cat(parts, -1), "edge_idx": idx, "positions": x, "geodesic": geodesic}
+
+
 def pointcloud(x, scale: float = 0.05):
     """raw xyz divided by a FIXED scale (~ knot radius, so coordinates are O(1) like unit-sphere ModelNet shapes)"""
     return {"points": x / scale}
@@ -409,6 +462,7 @@ FEATURE_SETS = {
     "dense_invariant": dense_invariant,
     "knn_regions": knn_regions,
     "knn_regions_raw": knn_regions_raw,
+    "canonical": canonical,
     "pointcloud": pointcloud,
 }
 

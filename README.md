@@ -11,9 +11,9 @@
 
 
 ## data issues
+
 - for models that get the gauss terms, the mixing could be stronger to make it more difficult (but for now it's a good baseline)
 
-
-- this also showed soome issues with the data: around 1% of samples are actually labelled wrong. strands crossed while simulating. -> definitely add alexander polynomial check at the end. 
+- this also showed soome issues with the data: around 1% of samples are actually labelled wrong. strands crossed while simulating. -> definitely add alexander polynomial check at the end of generation. 
 
 - with a stratifiedd split by runs -> test set is a few runs from start to end, the test accuracy is sliightly higher on the initial samples of the run. that means there is some correlation in the initial samples of a run, because they all start out the same. longer burn-in would help for sure. maybe long burn in, then check, then multiply a moderate amount of times and then run from this start.

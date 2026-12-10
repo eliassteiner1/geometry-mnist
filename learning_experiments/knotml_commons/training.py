@@ -86,17 +86,33 @@ def evaluate(model, x, y, idx, prepare_batch, batch_size: int = 256) -> tuple[fl
     return loss_sum / len(idx), (preds == y[idx]).float().mean().item(), preds
 
 
-def lr_schedule(schedule: str, total_steps: int, warmup_steps: int, decay_start: int) -> Callable[[int], float]:
-    """-> step -> factor on the base learning rate. Every schedule starts with a linear warmup, then
+SCHEDULES = ("constant", "wsd", "decay", "cosine")
 
-    wsd:      warmup-stable-decay: constant, then linear decay to 0 from decay_start to the end
-    constant: constant (no decay at all)
+
+def load_checkpoint(path, map_location) -> tuple[dict, dict | None]:
+    """-> (model state, optimizer state or None). Checkpoints are dict(model, optimizer, epoch); older ones (before
+    stage04) are a bare model state dict, those give no optimizer state."""
+    checkpoint = torch.load(path, map_location=map_location)
+    if "model" in checkpoint and "optimizer" in checkpoint:
+        return checkpoint["model"], checkpoint["optimizer"]
+    return checkpoint, None
+
+
+def lr_schedule(schedule: str, total_steps: int, warmup_steps: int, decay_start: int) -> Callable[[int], float]:
+    """-> step -> factor on the base learning rate. Every schedule but decay starts with a linear warmup, then
+
+    constant: constant (no decay at all). Exploration: train until the curve flattens, then branch a cooldown
+    wsd:      warmup-stable-decay: constant, then linear decay to 0 from decay_start to the end (logged presets)
+    decay:    linear decay from the full rate to 0 over the whole run, no warmup. The cooldown branch of a constant
+              run: --init <checkpoint> restores the optimizer state too, so no warmup is needed
     cosine:   cosine decay to 0 over the whole run (what the first experiments used)
     """
-    if schedule not in ("wsd", "constant", "cosine"):
+    if schedule not in SCHEDULES:
         raise ValueError(f"unknown schedule {schedule!r}")
 
     def factor(step: int) -> float:
+        if schedule == "decay":
+            return max(0.0, 1 - step / total_steps)
         warmup = min(1.0, (step + 1) / warmup_steps)
         if schedule == "constant":
             return warmup
@@ -144,15 +160,22 @@ def train_classifier(
     lr: float = 1e-3,
     weight_decay: float = 0.05,
     eval_batch_size: int = 256,
-    schedule: str = "wsd",  # "wsd" | "constant" | "cosine", see lr_schedule
+    schedule: str = "constant",  # see lr_schedule
     decay_frac: float = 0.15,  # wsd: fraction of the run used for the final decay
     on_epoch: Callable[[], str] | None = None,  # extra diagnostics line after every epoch
+    optimizer_state: dict | None = None,  # continue from a checkpoint's optimizer (Adam moments)
+    save_checkpoint: Callable[[int, dict], None] | None = None,  # (epoch, checkpoint dict) after every epoch
 ) -> dict:
     """AdamW + lr schedule, bf16 autocast, gradient clipping at norm 1. x, y live on the target device.
 
     -> dict(history = one record per epoch, best = record of the best test epoch, final_preds = test predictions)
     """
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    if optimizer_state is not None:
+        optimizer.load_state_dict(optimizer_state)
+        for group in optimizer.param_groups:  # the saved state carries the old run's settings: use this run's
+            group.update(lr=lr, weight_decay=weight_decay)
+            group.pop("initial_lr", None)  # else the scheduler would keep the old base rate
     steps_per_epoch = math.ceil(len(train_idx) / batch_size)
     total_steps = n_epochs * steps_per_epoch
     warmup_steps = min(500, total_steps // 10)
@@ -184,6 +207,9 @@ def train_classifier(
         )
         if on_epoch is not None:
             log(on_epoch())
+        log("")  # blank line between epochs, for readability
+        if save_checkpoint is not None:
+            save_checkpoint(epoch, dict(model=model.state_dict(), optimizer=optimizer.state_dict(), epoch=epoch))
     final_preds = evaluate(model, x, y, test_idx, prepare_batch, eval_batch_size)[2]
     return dict(history=history, best=best, final_preds=final_preds)
 

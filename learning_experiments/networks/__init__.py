@@ -10,6 +10,7 @@ from .stage02.plain_transformer import PlainTransformer
 from .stage03.dense_pairformer import DensePairformer
 from .stage03.knn_region_pairformer import KnnRegionPairformer
 from .stage03.learned_pair_transformer import LearnedPairTransformer
+from .stage04.pooled_pairformer import PooledPairformer
 from .stage99.pointnet2 import PointNet2
 
 NETWORKS = {
@@ -21,6 +22,7 @@ NETWORKS = {
         LearnedPairTransformer,
         DensePairformer,
         KnnRegionPairformer,
+        PooledPairformer,
         PointNet2,
     ]
 }
